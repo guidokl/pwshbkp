@@ -21,6 +21,7 @@
     USER-DIR RESTORE SET (used by Restore All / Restore Item):
         PowerShell        -> C:\Users\<user>\Documents\PowerShell
         WindowsTerminal   -> C:\Users\<user>\AppData\Local\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState
+        PowerToys         -> C:\Users\<user>\AppData\Local\Microsoft\PowerToys
         Everything        -> C:\Users\<user>\AppData\Roaming\Everything
         Calibre           -> C:\Users\<user>\AppData\Roaming\calibre
         Links             -> C:\Users\<user>\Links
@@ -41,11 +42,12 @@ $CreateZip = $true
 $IncludePaths = [ordered]@{
     "PowerShell"      = Join-Path $env:USERPROFILE "Documents\PowerShell"
     "WindowsTerminal" = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState"
+    "PowerToys"       = Join-Path $env:LOCALAPPDATA "Microsoft\PowerToys"
     "Everything"      = Join-Path $env:APPDATA      "Everything"
     "Calibre"         = Join-Path $env:APPDATA      "calibre"
     "Links"           = Join-Path $env:USERPROFILE  "Links"
     "SSH"             = Join-Path $env:USERPROFILE  ".ssh"
-    "ObsidianConfig"  = "D:\Home\Files\Obsidian\Nxor-Remote\.obsidian"
+    "ObsidianConfig"  = "D:\Home\Files\Obsidian\Voidbrain\.obsidian"
     "Scripts"         = "D:\Home\Files\Scripts"
 }
 
