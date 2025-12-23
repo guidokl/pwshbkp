@@ -1,5 +1,13 @@
 ﻿<# 
     PwshBkp.ps1
+    Version: 1.1.0 (2025-12-23)
+        - Refactored code to be more maintainable
+    GitHub: https://github.com/voidbrain/PwshBkp
+    Author: Guido Kleine
+    eMail: guidokl@pm.me
+#>
+
+<#     
     Backup & restore config folders with a menu.
 
     MENU:
@@ -30,9 +38,9 @@
 
 # -------- Settings --------
 $UserDesktop = [Environment]::GetFolderPath('Desktop')
-$TodayStamp  = (Get-Date).ToString('yyMMdd')
+$TodayStamp = (Get-Date).ToString('yyMMdd')
 $DefaultBackupRoot = Join-Path $UserDesktop "PwshBkp_$TodayStamp"
-$DefaultZipPath    = "$DefaultBackupRoot.zip"
+$DefaultZipPath = "$DefaultBackupRoot.zip"
 $UserHome = $env:USERPROFILE
 
 # Toggle if you ever want to skip zip creation
@@ -40,25 +48,17 @@ $CreateZip = $true
 
 # Included paths (Key = logical name -> Value = path)
 $IncludePaths = [ordered]@{
-    "PowerShell"      = Join-Path $env:USERPROFILE "Documents\PowerShell"
+    "PowerShell"      = Join-Path $env:USERPROFILE  "Documents\PowerShell"
+    "Links"           = Join-Path $env:USERPROFILE  "Links"
     "WindowsTerminal" = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState"
     "PowerToys"       = Join-Path $env:LOCALAPPDATA "Microsoft\PowerToys"
     "Everything"      = Join-Path $env:APPDATA      "Everything"
     "Calibre"         = Join-Path $env:APPDATA      "calibre"
-    "Links"           = Join-Path $env:USERPROFILE  "Links"
-    "SSH"             = Join-Path $env:USERPROFILE  ".ssh"
-    "ObsidianConfig"  = "D:\Home\Files\Obsidian\Voidbrain\.obsidian"
-    "Scripts"         = "D:\Home\Files\Scripts"
-}
-
-function Get-UserItems {
-    $IncludePaths.Keys | Where-Object {
-        $path = $IncludePaths[$_]
-        try {
-            $full = [IO.Path]::GetFullPath($path)
-            $full.StartsWith([IO.Path]::GetFullPath($UserHome), [StringComparison]::OrdinalIgnoreCase)
-        } catch { $false }
-    }
+    "CopyQ"           = Join-Path $env:APPDATA      "copyq"
+    "FlowLauncher"    = Join-Path $env:APPDATA      "FlowLauncher\Settings"
+    "FreeFileSync"    = Join-Path $env:APPDATA      "FreeFileSync"
+    "ScreenToGif"     = Join-Path $env:APPDATA      "ScreenToGif"
+    "Scripts"         = "E:\Home\Files\Scripts"
 }
 
 # -------- Documentation text (shown in menu) --------
@@ -111,25 +111,22 @@ function New-DirectoryIfMissing($path) {
     }
 }
 
+function Get-UserItems {
+    $IncludePaths.Keys | Where-Object {
+        $path = $IncludePaths[$_]
+        try {
+            $full = [IO.Path]::GetFullPath($path)
+            $full.StartsWith([IO.Path]::GetFullPath($UserHome), [StringComparison]::OrdinalIgnoreCase)
+        }
+        catch { $false }
+    }
+}
+
 function Get-LatestBackupRootOnDesktop {
     Get-ChildItem -LiteralPath $UserDesktop -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'PwshBkp_*' } |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1 -ExpandProperty FullName -ErrorAction SilentlyContinue
-}
-
-function Find-AncestorBackupRoot([string]$startPath) {
-    try {
-        $cur = [IO.Path]::GetFullPath($startPath)
-    } catch { return $null }
-    while ($cur -and (Test-Path -LiteralPath $cur)) {
-        $leaf = Split-Path $cur -Leaf
-    if ($leaf -like 'PwshBkp_*') { return $cur }
-        $parent = Split-Path $cur -Parent
-        if ([string]::IsNullOrWhiteSpace($parent) -or ($parent -eq $cur)) { break }
-        $cur = $parent
-    }
-    return $null
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1 -ExpandProperty FullName -ErrorAction SilentlyContinue
 }
 
 function Get-ScriptDirectory {
@@ -138,26 +135,32 @@ function Get-ScriptDirectory {
     else { return (Get-Location).Path }
 }
 
-function Select-BackupRoot([switch]$SilentIfDetected) {
+function Select-BackupRoot {
+    # 1. Check if running from inside a backup folder
     $scriptDir = Get-ScriptDirectory
-    $fromScript = Find-AncestorBackupRoot -startPath $scriptDir
-    if ($fromScript) {
-        if (-not $SilentIfDetected) {
-            Write-Host "Detected backup folder from script location: $fromScript"
-            if (Confirm "Use this backup folder?") { return $fromScript }
-        } else {
-            return $fromScript
+    $cur = $scriptDir
+    while ($cur -and (Test-Path -LiteralPath $cur)) {
+        if ((Split-Path $cur -Leaf) -like 'PwshBkp_*') {
+            Write-Host "Detected backup folder from script location: $cur"
+            if (Confirm "Use this backup folder?") { return $cur }
+            break # Found but rejected, fall through
         }
+        $parent = Split-Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or ($parent -eq $cur)) { break }
+        $cur = $parent
     }
 
+    # 2. Check Desktop for latest backup
     $latestDesktop = Get-LatestBackupRootOnDesktop
     if ($latestDesktop) {
         Write-Host "Detected latest Desktop backup folder: $latestDesktop"
         if (Confirm "Use this backup folder?") { return $latestDesktop }
-    } else {
+    }
+    else {
         Write-Warning "No PwshBkp_* folder found on Desktop."
     }
 
+    # 3. Manual entry
     do {
         $custom = Read-Host "Enter path to a backup folder (e.g. $DefaultBackupRoot)"
         if ([string]::IsNullOrWhiteSpace($custom)) { continue }
@@ -176,41 +179,160 @@ function Copy-WithRobocopy($Source, $Dest) {
     $robocopyParams = @(
         "`"$Source`"", "`"$Dest`"",
         "/E", "/COPY:DAT", "/DCOPY:DAT",
-        "/R:1", "/W:2",
+        "/R:1", "/W:1",
         "/NFL", "/NDL", "/NP", "/XJ"
     )
 
     $p = Start-Process -FilePath "robocopy.exe" -ArgumentList $robocopyParams -Wait -PassThru -WindowStyle Hidden
     if ($p.ExitCode -ge 8) {
         Write-Error "Robocopy failed for `"$Source`" -> `"$Dest`" with code $($p.ExitCode)"
-    } else {
+    }
+    else {
         Write-Host "Copied: $Source -> $Dest"
     }
 }
 
-function Select-BackupItem([string[]]$Keys) {
+function Select-Key([string[]]$Keys) {
     if (-not $Keys -or $Keys.Count -eq 0) {
         Write-Warning "No items available."
         return $null
     }
     Write-Host ""
-    for ($i=0; $i -lt $Keys.Count; $i++) {
+    for ($i = 0; $i -lt $Keys.Count; $i++) {
         $k = $Keys[$i]
         $p = $IncludePaths[$k]
-        Write-Host ("{0,2}) {1,-16}  {2}" -f ($i+1), $k, $p)
+        Write-Host ("{0,2}) {1,-16}  {2}" -f ($i + 1), $k, $p)
     }
     $sel = Read-Host "Choose item number"
     if ($sel -match '^\d+$' -and [int]$sel -ge 1 -and [int]$sel -le $Keys.Count) {
         return $Keys[[int]$sel - 1]
-    } else {
-        Write-Warning "Invalid selection."
-        return $null
+    }
+    Write-Warning "Invalid selection."
+    return $null
+}
+
+# -------- ZIP Logic --------
+function Create-BackupZip([string]$BackupRoot) {
+    if (-not $CreateZip) { return }
+
+    # Copy script to backup folder
+    try {
+        if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
+            $destFile = Join-Path $BackupRoot (Split-Path $PSCommandPath -Leaf)
+            Copy-Item -LiteralPath $PSCommandPath -Destination $destFile -Force
+            Write-Host "Included script in backup: $destFile"
+        }
+    }
+    catch {
+        Write-Warning "Failed to include script: $($_.Exception.Message)"
+    }
+
+    # Zip folder
+    try {
+        if (Test-Path -LiteralPath $DefaultZipPath) {
+            Remove-Item -LiteralPath $DefaultZipPath -Force -ErrorAction SilentlyContinue
+        }
+        Compress-Archive -Path (Join-Path $BackupRoot '*') -DestinationPath $DefaultZipPath -Force
+        Write-Host "Created archive: $DefaultZipPath"
+    }
+    catch {
+        Write-Warning "Failed to create zip: $($_.Exception.Message)"
     }
 }
 
-# -------- Display / Plans --------
+# -------- Core Ops --------
+function Run-Backup {
+    param([string[]]$Keys)
+
+    if (-not $Keys) { return }
+
+    Write-Title "Backup Operation"
+    Write-Host "Target: $DefaultBackupRoot"
+    New-DirectoryIfMissing $DefaultBackupRoot
+
+    foreach ($k in $Keys) {
+        $src = $IncludePaths[$k]
+        $dest = Join-Path $DefaultBackupRoot $k
+        Copy-WithRobocopy -Source $src -Dest $dest
+    }
+
+    Create-BackupZip -BackupRoot $DefaultBackupRoot
+    Write-Host "`nBackup completed." -ForegroundColor Green
+}
+
+function Run-Restore {
+    param([string[]]$Keys, [string]$BackupRoot)
+
+    if (-not $Keys) { return }
+
+    Write-Title "Restore Operation"
+    Write-Host "Source Root: $BackupRoot"
+    
+    # Confirm once for the batch
+    if (-not (Confirm "Restore items from `"$BackupRoot`"? (Overwrites when needed)")) {
+        Write-Host "Restore canceled."
+        return
+    }
+
+    foreach ($k in $Keys) {
+        if (-not $IncludePaths.Contains($k)) {
+            Write-Warning "Unknown key: $k"
+            continue
+        }
+        $src = Join-Path $BackupRoot $k
+        $dest = $IncludePaths[$k]
+
+        if (-not (Test-Path -LiteralPath $src)) {
+            Write-Warning "Backup missing for $k at $src"
+            continue
+        }
+
+        Write-Host "Restoring $k..."
+        Copy-WithRobocopy -Source $src -Dest $dest
+    }
+    Write-Host "`nRestore completed." -ForegroundColor Green
+}
+
+# -------- Public Scenarios --------
+function Start-BackupAll {
+    Run-Backup -Keys $IncludePaths.Keys
+}
+
+function Start-BackupItem {
+    $k = Select-Key -Keys $IncludePaths.Keys
+    if ($k) {
+        Run-Backup -Keys @($k)
+    }
+}
+
+function Start-RestoreAll {
+    $userItems = Get-UserItems
+    if (-not $userItems) {
+        Write-Warning "No user-dir items found to restore."
+        return
+    }
+    
+    # Preview
+    Write-Title "Restore All Plan"
+    foreach ($k in $userItems) {
+        Write-Host ("{0,-16} -> {1}" -f $k, $IncludePaths[$k])
+    }
+
+    $backupRoot = Select-BackupRoot
+    Run-Restore -Keys $userItems -BackupRoot $backupRoot
+}
+
+function Start-RestoreItem {
+    $userItems = Get-UserItems
+    $k = Select-Key -Keys $userItems
+    if ($k) {
+        $backupRoot = Select-BackupRoot
+        Run-Restore -Keys @($k) -BackupRoot $backupRoot
+    }
+}
+
 function Show-IncludedPaths {
-    Write-Title "Included Backup Paths"
+    Write-Title "Included Paths"
     $IncludePaths.GetEnumerator() | ForEach-Object {
         $exists = if (Test-Path -LiteralPath $_.Value) { "✓" } else { "✗" }
         "{0,-16}  {1}  {2}" -f $_.Key, $exists, $_.Value
@@ -218,178 +340,16 @@ function Show-IncludedPaths {
 }
 
 function Show-RestorePaths {
-    Write-Title "Restore Items and Paths (User Dir Items)"
-    $detected = Select-BackupRoot -SilentIfDetected
+    Write-Title "Restore Sources (User Dir Items)"
+    $detected = Get-LatestBackupRootOnDesktop
     if ($detected) {
-        Write-Host "Using backup root: $detected"
-    } else {
-        Write-Host "No backup root auto-detected. You'll be asked during actual restore."
+        Write-Host "Latest Desktop Backup: $detected" 
     }
+
     foreach ($k in (Get-UserItems)) {
         $target = $IncludePaths[$k]
-        $hasSrc = $false
-        if ($detected) {
-            $src = Join-Path $detected $k
-            $hasSrc = Test-Path -LiteralPath $src
-        }
-        $mark = if ($hasSrc) { "✓" } else { " " }
-        Write-Host ("{0,-16}  {1}  {2}" -f $k, $mark, $target)
+        Write-Host ("{0,-16} -> {1}" -f $k, $target)
     }
-    if ($detected) {
-        Write-Host "`nLegend: ✓ = corresponding source exists in backup root"
-    }
-}
-
-# -------- ZIP Helpers --------
-function Add-ScriptToBackup([string]$BackupRoot) {
-    try {
-        if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
-            $destFile = Join-Path $BackupRoot (Split-Path $PSCommandPath -Leaf)
-            Copy-Item -LiteralPath $PSCommandPath -Destination $destFile -Force
-            Write-Host "Included script in backup: $destFile"
-        } else {
-            Write-Warning "Script path unavailable; cannot include script in backup."
-        }
-    } catch {
-        Write-Warning "Failed to include script: $($_.Exception.Message)"
-    }
-}
-
-function Compress-BackupToZip([string]$BackupRoot, [string]$ZipPath) {
-    try {
-        if (Test-Path -LiteralPath $ZipPath) {
-            Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue
-        }
-        # Zip the CONTENTS of the backup folder (not the parent)
-        Compress-Archive -Path (Join-Path $BackupRoot '*') -DestinationPath $ZipPath -Force
-        Write-Host "Created archive: $ZipPath"
-    } catch {
-        Write-Warning "Failed to create zip: $($_.Exception.Message)"
-    }
-}
-
-# -------- Core Ops --------
-function Start-Backup {
-    param([string]$BackupRoot = $DefaultBackupRoot)
-    Write-Title "Backup All"
-    Write-Host "Target: $BackupRoot"
-    New-DirectoryIfMissing $BackupRoot
-    foreach ($kvp in $IncludePaths.GetEnumerator()) {
-        $name = $kvp.Key
-        $src  = $kvp.Value
-        $dest = Join-Path $BackupRoot $name
-        Copy-WithRobocopy -Source $src -Dest $dest
-    }
-
-    if ($CreateZip) {
-        Add-ScriptToBackup -BackupRoot $BackupRoot
-        Compress-BackupToZip -BackupRoot $BackupRoot -ZipPath $DefaultZipPath
-    }
-
-    Write-Host "`nBackup completed." -ForegroundColor Green
-}
-
-function Start-BackupItem {
-    param([string]$BackupRoot = $DefaultBackupRoot)
-    $key = Select-BackupItem -Keys $IncludePaths.Keys
-    if (-not $key) { return }
-    Write-Title "Backup Item: $key"
-    Write-Host "Target: $BackupRoot"
-    New-DirectoryIfMissing $BackupRoot
-    $src  = $IncludePaths[$key]
-    $dest = Join-Path $BackupRoot $key
-    Copy-WithRobocopy -Source $src -Dest $dest
-
-    if ($CreateZip) {
-        Add-ScriptToBackup -BackupRoot $BackupRoot
-        Compress-BackupToZip -BackupRoot $BackupRoot -ZipPath $DefaultZipPath
-    }
-
-    Write-Host "`nBackup of $key completed." -ForegroundColor Green
-}
-
-function Restore-One {
-    param(
-        [string]$BackupRoot,
-        [string]$Key,
-        [switch]$SilentConfirm
-    )
-    if (-not $IncludePaths.Contains($Key)) {
-        Write-Warning "Unknown key: $Key"
-        return
-    }
-    $src  = Join-Path $BackupRoot $Key
-    $dest = $IncludePaths[$Key]
-
-    if (-not (Test-Path -LiteralPath $src)) {
-        Write-Warning "Backup missing for $Key at $src"
-        return
-    }
-
-    Write-Title "Restore $Key"
-    Write-Host "Source : $src"
-    Write-Host "Target : $dest"
-    if (-not $SilentConfirm) {
-        if (-not (Confirm "Restore and overwrite existing files if needed?")) { 
-            Write-Host "Skipped $Key."
-            return
-        }
-    }
-    Copy-WithRobocopy -Source $src -Dest $dest
-    Write-Host "Restore of $Key done." -ForegroundColor Green
-}
-
-function Show-RestoreAllPlan {
-    Write-Title "Restore All (User Dir Items)"
-    foreach ($k in (Get-UserItems)) {
-        $p = $IncludePaths[$k]
-        Write-Host ("{0,-16}  ✓  {1}" -f $k, $p)
-    }
-}
-
-function Restore-All {
-    $userItems = Get-UserItems
-    if (-not $userItems -or $userItems.Count -eq 0) {
-        Write-Warning "No user-dir items found to restore."
-        return
-    }
-
-    # Informative check for a Desktop backup
-    $desktopCandidate = Get-LatestBackupRootOnDesktop
-    if ($desktopCandidate) {
-        Write-Host "Found PwshBkp_* on Desktop: $desktopCandidate"
-    } else {
-        Write-Warning "No PwshBkp_* found on Desktop."
-    }
-
-    Show-RestoreAllPlan
-    $backupRoot = Select-BackupRoot
-    Write-Host ""
-    if (-not (Confirm "Restore ALL listed items from `"$backupRoot`"? (Overwrites when needed)")) {
-        Write-Host "Restore all canceled."
-        return
-    }
-
-    foreach ($k in $userItems) {
-        Restore-One -BackupRoot $backupRoot -Key $k -SilentConfirm
-    }
-    Write-Host "`nRestore all completed." -ForegroundColor Green
-}
-
-function Restore-Item {
-    $keys = Get-UserItems
-    $key = Select-BackupItem -Keys $keys
-    if (-not $key) { return }
-
-    $desktopCandidate = Get-LatestBackupRootOnDesktop
-    if ($desktopCandidate) {
-        Write-Host "Found PwshBkp_* on Desktop: $desktopCandidate"
-    } else {
-        Write-Warning "No PwshBkp_* found on Desktop."
-    }
-
-    $backupRoot = Select-BackupRoot
-    Restore-One -BackupRoot $backupRoot -Key $key
 }
 
 function Show-Documentation {
@@ -413,13 +373,13 @@ function Show-MainMenu {
 
         switch ($choice) {
             '1' { Start-BackupItem }
-            '2' { Start-Backup }
-            '3' { Restore-Item }
-            '4' { Restore-All }
+            '2' { Start-BackupAll }
+            '3' { Start-RestoreItem }
+            '4' { Start-RestoreAll }
             '5' { Show-IncludedPaths }
             '6' { Show-RestorePaths }
             '7' { Show-Documentation }
-            '8' { return }  # <-- This exits the function immediately
+            '8' { return }
             default { Write-Warning "Invalid selection." }
         }
     } while ($true)
