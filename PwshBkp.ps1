@@ -52,12 +52,14 @@ $IncludePaths = [ordered]@{
     "Links"           = Join-Path $env:USERPROFILE  "Links"
     "WindowsTerminal" = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState"
     "PowerToys"       = Join-Path $env:LOCALAPPDATA "Microsoft\PowerToys"
+    "OneCommander"    = Join-Path $env:LOCALAPPDATA "OneCommander"
     "Everything"      = Join-Path $env:APPDATA      "Everything"
     "Calibre"         = Join-Path $env:APPDATA      "calibre"
     "CopyQ"           = Join-Path $env:APPDATA      "copyq"
     "FlowLauncher"    = Join-Path $env:APPDATA      "FlowLauncher\Settings"
     "FreeFileSync"    = Join-Path $env:APPDATA      "FreeFileSync"
     "ScreenToGif"     = Join-Path $env:APPDATA      "ScreenToGif"
+    "Windhawk"        = Join-Path $env:ProgramFiles "Windhawk"
     "Scripts"         = "E:\Home\Files\Scripts"
 }
 
